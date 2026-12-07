@@ -58,10 +58,17 @@ jobs:
           python3 Platforms/Android configure-host --help
           grep -n '"arm-linux-androideabi"' Platforms/Android/__main__.py
 
-      - name: Build CPython
+      
+      - name: Build host Python
+        working-directory: cpython
+        run: |
+          python3 Platforms/Android build build
+
+      - name: Build Android ARMv7 Python
         working-directory: cpython
         run: |
           python3 Platforms/Android build "$ANDROID_HOST"
+          
 
       - name: Package CPython
         working-directory: cpython
