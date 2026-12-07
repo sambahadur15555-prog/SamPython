@@ -1,0 +1,42 @@
+
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sam-python"
+version = "0.1.0"
+description = "Sam Python Development Environment for Android"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [
+    { name = "Sam Bahadur Thapa" }
+]
+keywords = [
+    "python",
+    "android",
+    "terminal",
+    "gui",
+    "development"
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: Android",
+    "Environment :: Console"
+]
+
+[project.urls]
+Homepage = "https://github.com/sambahadur15555-prog/SamPython"
+Repository = "https://github.com/sambahadur15555-prog/SamPython"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
