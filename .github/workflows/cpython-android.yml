@@ -1,0 +1,74 @@
+name: Build SamPython CPython Android Runtime
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/cpython-android.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-cpython:
+    name: CPython 3.15.2 Android ARMv7
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    env:
+      CPYTHON_TAG: "v3.15.2"
+      ANDROID_HOST: "arm-linux-androideabi"
+
+    steps:
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential curl git pkg-config \
+            libssl-dev zlib1g-dev libffi-dev \
+            libbz2-dev liblzma-dev libreadline-dev \
+            libsqlite3-dev libncursesw5-dev uuid-dev
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Download CPython source
+        run: |
+          git clone --depth 1 --branch "$CPYTHON_TAG" \
+            https://github.com/python/cpython.git cpython
+          git -C cpython describe --tags
+
+      - name: Verify ARMv7 target
+        working-directory: cpython
+        run: |
+          python3 Platforms/Android configure-host --help
+          grep -n '"arm-linux-androideabi"' Platforms/Android/__main__.py
+
+      - name: Build CPython
+        working-directory: cpython
+        run: |
+          python3 Platforms/Android build "$ANDROID_HOST"
+
+      - name: Package CPython
+        working-directory: cpython
+        run: |
+          python3 Platforms/Android package "$ANDROID_HOST"
+          ls -lh cross-build/arm-linux-androideabi/dist/
+
+      - name: Upload runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: sampython-cpython-3.15.2-armeabi-v7a
+          path: cpython/cross-build/arm-linux-androideabi/dist/*
+          if-no-files-found: error
+          retention-days: 14
