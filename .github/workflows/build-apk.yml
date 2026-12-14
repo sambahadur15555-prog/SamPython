@@ -1,4 +1,5 @@
-name: Build SamPython APK
+
+name: Build SamPython ARMv7 APK
 
 on:
   workflow_dispatch:
@@ -11,26 +12,18 @@ permissions:
 
 jobs:
   build:
-    name: SamPython CPython 3.15.3 ARMv7
-    runs-on: ubuntu-24.04
-    timeout-minutes: 360
-
-    env:
-      CPYTHON_TAG: v3.15.3
-      ANDROID_HOST: arm-linux-androideabi
+    name: Build SamPython for ARMv7
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential curl git pkg-config \
-            libssl-dev zlib1g-dev libffi-dev \
-            libbz2-dev liblzma-dev libreadline-dev \
-            libsqlite3-dev libncursesw5-dev uuid-dev
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -38,528 +31,315 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
-
-      - name: Install Android build tools
+      - name: Install Linux dependencies
         run: |
-          sdkmanager \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "cmake;3.22.1"
+          sudo apt-get update
+          sudo apt-get install -y \
+            git zip unzip build-essential \
+            autoconf automake libtool pkg-config \
+            cmake libffi-dev libssl-dev \
+            zlib1g-dev libsqlite3-dev \
+            libncurses5-dev libncursesw5-dev \
+            libjpeg-dev libfreetype6-dev \
+            libltdl-dev
 
-      - name: Download CPython
+      - name: Install Buildozer
         run: |
-          git clone --depth 1 --branch "$CPYTHON_TAG" \
-            https://github.com/python/cpython.git cpython
-          git -C cpython describe --tags
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install "Cython==0.29.36"
+          python -m pip install "buildozer==1.5.0"
 
-      - name: Build host Python
-        working-directory: cpython
+      - name: Create SamPython application
         run: |
-          python3 Platforms/Android build build
-
-      - name: Build Android ARMv7 Python
-        working-directory: cpython
-        run: |
-          python3 Platforms/Android build "$ANDROID_HOST"
-
-      - name: Package Python runtime
-        working-directory: cpython
-        run: |
-          python3 Platforms/Android package "$ANDROID_HOST"
-
-      - name: Extract Python runtime
-        run: |
-          mkdir -p runtime
-          archive="$(find cpython/cross-build/arm-linux-androideabi/dist \
-            -type f -name '*.tar.gz' -print -quit)"
-          test -n "$archive"
-          tar -xzf "$archive" -C runtime
-
-          prefix="$(find runtime -type d -name prefix -print -quit)"
-          test -n "$prefix"
-          test -f "$prefix/lib/libpython3.15.so"
-          test -d "$prefix/lib/python3.15"
-
-          echo "PYTHON_PREFIX_DIR=$GITHUB_WORKSPACE/$prefix" >> "$GITHUB_ENV"
-
-      - name: Create Android project
-        run: |
-          mkdir -p android/app/src/main/java/com/samlab/sampython
-          mkdir -p android/app/src/main/cpp
-
-          cat > android/settings.gradle.kts <<'EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-          rootProject.name = "SamPython"
-          include(":app")
-          EOF
-
-          cat > android/build.gradle.kts <<'EOF'
-          plugins {
-              id("com.android.application") version "8.7.3" apply false
-          }
-          EOF
-
-          cat > android/gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          android.nonTransitiveRClass=true
-          EOF
-
-          cat > android/app/build.gradle.kts <<'EOF'
-          import org.gradle.api.tasks.Sync
-
-          plugins {
-              id("com.android.application")
-          }
-
-          val prefix = System.getenv("PYTHON_PREFIX_DIR")
-              ?: throw GradleException("Python prefix missing")
-
-          val pyVersion = "3.15"
-          val generatedAssets = layout.buildDirectory.dir("generated/pythonAssets")
-          val generatedJni = layout.buildDirectory.dir("generated/pythonJni")
-
-          android {
-              namespace = "com.samlab.sampython"
-              compileSdk = 35
-
-              defaultConfig {
-                  applicationId = "com.samlab.sampython"
-                  minSdk = 24
-                  targetSdk = 28
-                  versionCode = 1
-                  versionName = "1.0.0"
-
-                  ndk {
-                      abiFilters += "armeabi-v7a"
-                  }
-
-                  externalNativeBuild {
-                      cmake {
-                          arguments += listOf(
-                              "-DPYTHON_PREFIX_DIR=" + prefix,
-                              "-DPYTHON_VERSION=" + pyVersion
-                          )
-                      }
-                  }
-              }
-
-              ndkVersion = "27.3.13750724"
-
-              externalNativeBuild {
-                  cmake {
-                      path = file("src/main/cpp/CMakeLists.txt")
-                      version = "3.22.1"
-                  }
-              }
-
-              sourceSets {
-                  getByName("main") {
-                      assets.srcDir(generatedAssets)
-                      jniLibs.srcDir(generatedJni)
-                  }
-              }
-
-              packaging {
-                  jniLibs {
-                      useLegacyPackaging = true
-                  }
-              }
-
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-          }
-
-          val preparePythonAssets = tasks.register<Sync>("preparePythonAssets") {
-              from(file(prefix + "/lib/python" + pyVersion)) {
-                  into("python/lib/python" + pyVersion)
-                  rename { name ->
-                      if (name.endsWith(".gz")) name + "-" else name
-                  }
-              }
-              into(generatedAssets)
-          }
-
-          val preparePythonJni = tasks.register<Sync>("preparePythonJni") {
-              from(file(prefix + "/lib")) {
-                  include("libpython*.so")
-                  include("lib*_python.so")
-                  into("armeabi-v7a")
-              }
-              into(generatedJni)
-          }
-
-          tasks.named("preBuild").configure {
-              dependsOn(preparePythonAssets, preparePythonJni)
-          }
-          EOF
-
-          cat > android/app/src/main/AndroidManifest.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application
-                  android:allowBackup="false"
-                  android:label="SamPython"
-                  android:theme="@android:style/Theme.Material.NoActionBar">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN"/>
-                          <category android:name="android.intent.category.LAUNCHER"/>
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
-          EOF
-
-          cat > android/app/src/main/cpp/CMakeLists.txt <<'EOF'
-          cmake_minimum_required(VERSION 3.22.1)
-          project(sampython C)
-
-          include_directories("${PYTHON_PREFIX_DIR}/include/python${PYTHON_VERSION}")
-          link_directories("${PYTHON_PREFIX_DIR}/lib")
-
-          find_library(log-lib log)
-
-          add_library(sampython SHARED sampython.c)
-          target_link_libraries(sampython python${PYTHON_VERSION} ${log-lib})
-          EOF
-
-          cat > android/app/src/main/cpp/sampython.c <<'EOF'
-          #include <jni.h>
-          #include <Python.h>
-          #include <stdio.h>
-          #include <string.h>
-
-          static int ready = 0;
-          static PyObject *main_globals = NULL;
-
-          static jstring result_string(JNIEnv *env, const char *s) {
-              return (*env)->NewStringUTF(env, s ? s : "");
-          }
-
-          static int start_python(const char *home, char *error, size_t size) {
-              PyConfig config;
-              PyStatus status;
-
-              PyConfig_InitPythonConfig(&config);
-              config.install_signal_handlers = 0;
-
-              status = PyConfig_SetBytesString(&config, &config.home, home);
-              if (PyStatus_Exception(status)) {
-                  snprintf(error, size, "%s",
-                      status.err_msg ? status.err_msg : "Python home error");
-                  PyConfig_Clear(&config);
-                  return 0;
-              }
-
-              status = Py_InitializeFromConfig(&config);
-              if (PyStatus_Exception(status)) {
-                  snprintf(error, size, "%s",
-                      status.err_msg ? status.err_msg : "Python init error");
-                  PyConfig_Clear(&config);
-                  return 0;
-              }
-
-              PyConfig_Clear(&config);
-
-              main_globals = PyDict_New();
-              if (!main_globals) {
-                  snprintf(error, size, "Cannot create Python globals");
-                  return 0;
-              }
-
-              PyObject *name = PyUnicode_FromString("__main__");
-              PyDict_SetItemString(main_globals, "__name__", name);
-              Py_DECREF(name);
-
-              ready = 1;
-              PyEval_SaveThread();
-              return 1;
-          }
-
-          JNIEXPORT jstring JNICALL
-          Java_com_samlab_sampython_MainActivity_runPythonNative(
-              JNIEnv *env, jobject obj, jstring home_arg, jstring code_arg
-          ) {
-              (void)obj;
-
-              const char *home =
-                  (*env)->GetStringUTFChars(env, home_arg, NULL);
-              const char *source =
-                  (*env)->GetStringUTFChars(env, code_arg, NULL);
-
-              char error[2048] = {0};
-
-              if (!ready && !start_python(home, error, sizeof(error))) {
-                  (*env)->ReleaseStringUTFChars(env, home_arg, home);
-                  (*env)->ReleaseStringUTFChars(env, code_arg, source);
-                  return result_string(env, error);
-              }
-
-              PyGILState_STATE gil = PyGILState_Ensure();
-
-              PyObject *io = PyImport_ImportModule("io");
-              PyObject *sys = PyImport_ImportModule("sys");
-              PyObject *klass = io ? PyObject_GetAttrString(io, "StringIO") : NULL;
-              PyObject *buffer = klass ? PyObject_CallNoArgs(klass) : NULL;
-
-              PyObject *old_out = sys ? PyObject_GetAttrString(sys, "stdout") : NULL;
-              PyObject *old_err = sys ? PyObject_GetAttrString(sys, "stderr") : NULL;
-
-              jstring answer = NULL;
-
-              if (buffer && old_out && old_err) {
-                  PyObject_SetAttrString(sys, "stdout", buffer);
-                  PyObject_SetAttrString(sys, "stderr", buffer);
-
-                  PyObject *compiled =
-                      Py_CompileString(source, "<SamPython>", Py_file_input);
-
-                  if (compiled) {
-                      PyObject *value =
-                          PyEval_EvalCode(compiled, main_globals, main_globals);
-                      Py_DECREF(compiled);
-                      if (!value) PyErr_Print();
-                      else Py_DECREF(value);
-                  } else {
-                      PyErr_Print();
-                  }
-
-                  PyObject *text =
-                      PyObject_CallMethod(buffer, "getvalue", NULL);
-
-                  const char *utf8 = text ? PyUnicode_AsUTF8(text) : NULL;
-                  answer = result_string(env, utf8 ? utf8 : "");
-
-                  Py_XDECREF(text);
-                  PyObject_SetAttrString(sys, "stdout", old_out);
-                  PyObject_SetAttrString(sys, "stderr", old_err);
-              } else {
-                  PyErr_Clear();
-                  answer = result_string(env, "Unable to capture Python output");
-              }
-
-              Py_XDECREF(old_out);
-              Py_XDECREF(old_err);
-              Py_XDECREF(buffer);
-              Py_XDECREF(klass);
-              Py_XDECREF(io);
-              Py_XDECREF(sys);
-
-              PyGILState_Release(gil);
-
-              (*env)->ReleaseStringUTFChars(env, home_arg, home);
-              (*env)->ReleaseStringUTFChars(env, code_arg, source);
-
-              return answer;
-          }
-          EOF
-
-          cat > android/app/src/main/java/com/samlab/sampython/MainActivity.kt <<'EOF'
-          package com.samlab.sampython
-
-          import android.app.Activity
-          import android.graphics.Color
-          import android.graphics.Typeface
-          import android.os.Bundle
-          import android.view.Gravity
-          import android.view.ViewGroup
-          import android.widget.*
-          import java.io.File
-          import java.util.concurrent.Executors
-
-          class MainActivity : Activity() {
-              private val worker = Executors.newSingleThreadExecutor()
-              private lateinit var editor: EditText
-              private lateinit var output: TextView
-              private lateinit var status: TextView
-              private lateinit var runButton: Button
-              private lateinit var pythonHome: File
-
-              private external fun runPythonNative(home: String, code: String): String
-
-              companion object {
-                  init {
-                      System.loadLibrary("sampython")
-                  }
-              }
-
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  window.statusBarColor = Color.rgb(10, 14, 24)
-                  window.navigationBarColor = Color.rgb(10, 14, 24)
-                  buildScreen()
-
-                  editor.setText(
-                      "print(\\"Hello from SamPython!\\")\\n" +
-                      "import sys\\n" +
-                      "print(sys.version)\\n" +
-                      "for n in range(5):\\n" +
-                      "    print(\\"Number:\\", n)"
+          mkdir -p sampython_app
+          cd sampython_app
+
+          cat > main.py <<'PY'
+          import io
+          import os
+          import re
+          import traceback
+          from contextlib import redirect_stdout, redirect_stderr
+          from pathlib import Path
+
+          from kivy.app import App
+          from kivy.metrics import dp
+          from kivy.core.window import Window
+          from kivy.uix.boxlayout import BoxLayout
+          from kivy.uix.label import Label
+          from kivy.uix.button import Button
+          from kivy.uix.textinput import TextInput
+
+          Window.clearcolor = (0.035, 0.05, 0.08, 1)
+
+          class SamPythonApp(App):
+
+              def build(self):
+                  self.title = "SamPython"
+                  self.namespace = {"__name__": "__main__"}
+
+                  root = BoxLayout(
+                      orientation="vertical",
+                      padding=dp(10),
+                      spacing=dp(7)
                   )
 
-                  status.text = "Preparing offline Python..."
-                  runButton.isEnabled = false
+                  title = Label(
+                      text="[b]SamPython[/b]",
+                      markup=True,
+                      color=(0.3, 1, 0.7, 1),
+                      font_size="25sp",
+                      size_hint_y=None,
+                      height=dp(42)
+                  )
+                  root.add_widget(title)
 
-                  worker.execute {
-                      try {
-                          pythonHome = prepareRuntime()
-                          runOnUiThread {
-                              status.text = "CPython 3.15.3 ready • ARMv7 • Offline"
-                              output.text = "Runtime ready. Write code and tap RUN."
-                              runButton.isEnabled = true
-                          }
-                      } catch (e: Exception) {
-                          runOnUiThread {
-                              status.text = "Runtime setup failed"
-                              output.text = e.toString()
-                          }
-                      }
-                  }
-              }
+                  subtitle = Label(
+                      text="CPython Android IDE | ARMv7",
+                      color=(0.65, 0.75, 0.85, 1),
+                      font_size="12sp",
+                      size_hint_y=None,
+                      height=dp(25)
+                  )
+                  root.add_widget(subtitle)
 
-              private fun buildScreen() {
-                  val root = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(16, 14, 16, 12)
-                      setBackgroundColor(Color.rgb(10, 14, 24))
-                  }
+                  self.filename = TextInput(
+                      text="main.py",
+                      hint_text="File name",
+                      multiline=False,
+                      size_hint_y=None,
+                      height=dp(42),
+                      background_color=(0.08, 0.12, 0.19, 1),
+                      foreground_color=(1, 1, 1, 1)
+                  )
+                  root.add_widget(self.filename)
 
-                  val title = TextView(this).apply {
-                      text = "SamPython"
-                      textSize = 25f
-                      setTextColor(Color.rgb(80, 220, 170))
-                      typeface = Typeface.DEFAULT_BOLD
-                  }
-                  root.addView(title)
+                  self.editor = TextInput(
+                      text=(
+                          'print("Hello from SamPython!")\n'
+                          'import sys\n'
+                          'print("Python:", sys.version)\n'
+                          'for n in range(5):\n'
+                          '    print("Number:", n)\n'
+                      ),
+                      hint_text="Write Python code here...",
+                      multiline=True,
+                      size_hint_y=0.53,
+                      background_color=(0.045, 0.065, 0.10, 1),
+                      foreground_color=(0.72, 1, 0.82, 1),
+                      cursor_color=(0.3, 1, 0.7, 1),
+                      font_size="14sp"
+                  )
+                  root.add_widget(self.editor)
 
-                  status = TextView(this).apply {
-                      textSize = 12f
-                      setTextColor(Color.LTGRAY)
-                      setPadding(0, 5, 0, 12)
-                  }
-                  root.addView(status)
+                  buttons = BoxLayout(
+                      size_hint_y=None,
+                      height=dp(48),
+                      spacing=dp(5)
+                  )
 
-                  val label = TextView(this).apply {
-                      text = "PYTHON EDITOR"
-                      textSize = 12f
-                      setTextColor(Color.rgb(100, 180, 255))
-                  }
-                  root.addView(label)
+                  run = Button(
+                      text="RUN",
+                      background_color=(0.05, 0.55, 0.35, 1)
+                  )
+                  run.bind(on_release=self.run_code)
+                  buttons.add_widget(run)
 
-                  editor = EditText(this).apply {
-                      setTextColor(Color.WHITE)
-                      setHintTextColor(Color.GRAY)
-                      hint = "Write Python code..."
-                      textSize = 14f
-                      typeface = Typeface.MONOSPACE
-                      gravity = Gravity.TOP or Gravity.START
-                      setPadding(12, 12, 12, 12)
-                      setBackgroundColor(Color.rgb(20, 27, 42))
-                      minLines = 9
-                      maxLines = 15
-                      inputType =
-                          android.text.InputType.TYPE_CLASS_TEXT or
-                          android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                          android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                  }
-                  root.addView(editor, LinearLayout.LayoutParams(
-                      ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                  save = Button(text="SAVE")
+                  save.bind(on_release=self.save_file)
+                  buttons.add_widget(save)
+
+                  load = Button(text="LOAD")
+                  load.bind(on_release=self.load_file)
+                  buttons.add_widget(load)
+
+                  clear = Button(text="CLEAR")
+                  clear.bind(on_release=self.clear_output)
+                  buttons.add_widget(clear)
+
+                  root.add_widget(buttons)
+
+                  root.add_widget(Label(
+                      text="OUTPUT / TERMINAL",
+                      color=(0.35, 0.7, 1, 1),
+                      size_hint_y=None,
+                      height=dp(25),
+                      halign="left"
                   ))
 
-                  val buttons = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                  }
+                  self.output = TextInput(
+                      text="SamPython is ready.",
+                      readonly=True,
+                      multiline=True,
+                      size_hint_y=0.30,
+                      background_color=(0.015, 0.025, 0.04, 1),
+                      foreground_color=(0.65, 1, 0.75, 1),
+                      font_size="13sp"
+                  )
+                  root.add_widget(self.output)
 
-                  runButton = Button(this).apply {
-                      text = "RUN ▶"
-                      setOnClickListener { executeCode() }
-                  }
-                  buttons.addView(runButton, LinearLayout.LayoutParams(0, 52, 1f))
+                  self.status = Label(
+                      text="Ready",
+                      color=(0.65, 0.75, 0.85, 1),
+                      size_hint_y=None,
+                      height=dp(24)
+                  )
+                  root.add_widget(self.status)
 
-                  val save = Button(this).apply {
-                      text = "SAVE"
-                      setOnClickListener {
-                          try {
-                              File(filesDir, "main.py").writeText(editor.text.toString())
-                              status.text = "Saved main.py"
-                          } catch (e: Exception) {
-                              status.text = "Save failed: " + e.message
-                          }
-                      }
-                  }
-                  buttons.addView(save, LinearLayout.LayoutParams(0, 52, 1f))
+                  return root
 
-                  val clear = Button(this).apply {
-                      text = "CLEAR"
-                      setOnClickListener { output.text = "" }
-                  }
-                  buttons.addView(clear, LinearLayout.LayoutParams(0, 52, 1f))
-                  root.addView(buttons)
+              def scripts_dir(self):
+                  folder = Path(self.user_data_dir) / "scripts"
+                  folder.mkdir(parents=True, exist_ok=True)
+                  return folder
 
-                  val outputLabel = TextView(this).apply {
-                      text = "OUTPUT / TERMINAL"
-                      textSize = 12f
-                      setTextColor(Color.rgb(100, 180, 255))
-                      setPadding(0, 10, 0, 5)
-                  }
-                  root.addView(outputLabel)
+              def safe_filename(self):
+                  name = self.filename.text.strip()
 
-                  val scroll = ScrollView(this)
-                  output = TextView(this).apply {
-                      text = "Waiting for runtime..."
-                      textSize = 13f
-                      typeface = Typeface.MONOSPACE
-                      setTextColor(Color.rgb(190, 245, 210))
-                      setPadding(12, 12, 12, 12)
-                      setBackgroundColor(Color.rgb(4, 8, 14))
-                      minLines = 5
-                  }
-                  scroll.addView(output)
-                  root.addView(scroll, LinearLayout.LayoutParams(
-                      ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.8f
-                  ))
+                  if not name:
+                      raise ValueError("Enter a file name.")
 
-                  setContentView(root)
-              }
+                  if not re.fullmatch(
+                      r"[A-Za-z0-9_.-]+",
+                      name
+                  ):
+                      raise ValueError("Invalid file name.")
 
-              private fun executeCode() {
-                  val code = editor.text.toString()
-                  runButton.isEnabled = false
-                  status.text = "Running Python..."
-                  output.text = ""
+                  if not name.endswith(".py"):
+                      name += ".py"
 
-                  worker.execute {
-                      val result = try {
-                          runPythonNative(pythonHome.absolutePath, code)
-                      } catch (e: Exception) {
-                          e.toString()
-                      }
+                  return name
 
-                      runOnUiThread {
-                          output.text = if (result.isBlank()) "(No output)" else result
-                          status.text = "Execution finished"
-                          runButton.isEnabled = true
-                      }
-   
+              def run_code(self, instance):
+                  source = self.editor.text
+                  buffer = io.StringIO()
+
+                  try:
+                      with redirect_stdout(buffer), redirect_stderr(buffer):
+                          exec(
+                              compile(source, "<SamPython>", "exec"),
+                              self.namespace,
+                              self.namespace
+                          )
+
+                      result = buffer.getvalue()
+                      self.output.text = (
+                          result if result else "Program finished."
+                      )
+                      self.status.text = "Execution completed"
+
+                  except Exception:
+                      self.output.text = (
+                          buffer.getvalue() +
+                          traceback.format_exc()
+                      )
+                      self.status.text = "Python error"
+
+              def save_file(self, instance):
+                  try:
+                      name = self.safe_filename()
+                      path = self.scripts_dir() / name
+                      path.write_text(
+                          self.editor.text,
+                          encoding="utf-8"
+                      )
+                      self.output.text = "Saved: " + str(path)
+                      self.status.text = "File saved"
+
+                  except Exception as error:
+                      self.output.text = str(error)
+                      self.status.text = "Save failed"
+
+              def load_file(self, instance):
+                  try:
+                      name = self.safe_filename()
+                      path = self.scripts_dir() / name
+
+                      if not path.is_file():
+                          raise FileNotFoundError(name)
+
+                      self.editor.text = path.read_text(
+                          encoding="utf-8"
+                      )
+                      self.status.text = "Loaded " + name
+
+                  except Exception as error:
+                      self.output.text = str(error)
+                      self.status.text = "Load failed"
+
+              def clear_output(self, instance):
+                  self.output.text = ""
+                  self.status.text = "Output cleared"
+
+          if __name__ == "__main__":
+              SamPythonApp().run()
+          PY
+
+          cat > buildozer.spec <<'SPEC'
+          [app]
+
+          title = SamPython
+          package.name = sampython
+          package.domain = com.samlab
+
+          source.dir = .
+          source.include_exts = py,png,jpg,kv,atlas
+
+          version = 1.0.1
+
+          requirements = python3,kivy
+
+          orientation = portrait
+          fullscreen = 0
+
+          android.permissions =
+          android.api = 35
+          android.minapi = 23
+          android.ndk = 25b
+          android.archs = armeabi-v7a
+
+          android.accept_sdk_license = True
+          android.allow_backup = False
+
+          p4a.bootstrap = sdl2
+          p4a.branch = develop
+
+          [buildozer]
+          log_level = 2
+          warn_on_root = 1
+          SPEC
+
+      - name: Build ARMv7 APK
+        working-directory: sampython_app
+        env:
+          P4A_RELEASE: "0"
+        run: |
+          buildozer android debug
+
+      - name: Verify APK
+        working-directory: sampython_app
+        run: |
+          set -e
+
+          APK="$(find bin -maxdepth 1 -type f -name '*.apk' | head -n 1)"
+
+          test -n "$APK"
+          test -s "$APK"
+
+          echo "APK found: $APK"
+
+          unzip -t "$APK"
+
+          echo "Checking ARMv7 libraries..."
+          unzip -l "$APK" | grep 'lib/armeabi-v7a/'
+
+          echo "APK verification completed."
+
+      - name: Upload SamPython APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SamPython-ARMv7-APK
+          path: sampython_app/bin/*.apk
+          if-no-files-found: error
+          retention-days: 14
+          
