@@ -1,4 +1,3 @@
-
 name: Build SamPython APK
 
 on:
@@ -563,73 +562,4 @@ jobs:
                           status.text = "Execution finished"
                           runButton.isEnabled = true
                       }
-                  }
-              }
-
-              private fun prepareRuntime(): File {
-                  val home = File(filesDir, "python")
-                  val marker = File(home, ".sampython-ready")
-
-                  if (!marker.exists()) {
-                      if (home.exists()) home.deleteRecursively()
-                      copyAssets("python", home)
-                      marker.writeText("CPython 3.15.3")
-                  }
-                  return home
-              }
-
-              private fun copyAssets(path: String, destination: File) {
-                  val names = assets.list(path) ?: emptyArray()
-                  if (!destination.exists() && !destination.mkdirs()) {
-                      throw IllegalStateException("Cannot create runtime folder")
-                  }
-
-                  for (name in names) {
-                      val child = path + "/" + name
-                      val outputName =
-                          if (name.endsWith(".gz-")) name.dropLast(1) else name
-                      val target = File(destination, outputName)
-
-                      val input = try {
-                          assets.open(child)
-                      } catch (_: Exception) {
-                          copyAssets(child, target)
-                          continue
-                      }
-
-                      input.use { source ->
-                          target.outputStream().use { dest ->
-                              source.copyTo(dest)
-                          }
-                      }
-                  }
-              }
-
-              override fun onDestroy() {
-                  worker.shutdown()
-                  super.onDestroy()
-              }
-          }
-          EOF
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.9"
-
-      - name: Build SamPython APK
-        working-directory: android
-        run: |
-          gradle --no-daemon assembleDebug
-          mkdir -p ../dist
-          cp app/build/outputs/apk/debug/app-debug.apk \
-            ../dist/SamPython-3.15.3-ARMv7.apk
-          ls -lh ../dist/
-
-      - name: Upload installable APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: SamPython-3.15.3-ARMv7-APK
-          path: dist/SamPython-3.15.3-ARMv7.apk
-          if-no-files-found: error
-          retention-days: 14
+   
